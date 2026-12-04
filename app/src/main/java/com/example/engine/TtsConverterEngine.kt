@@ -592,13 +592,17 @@ class TtsConverterEngine(
         try {
             val activeEngine = selectEngine(job.engineMode)
             val loadedChapters = TextFileExtractor.loadChaptersForTextItem(context, job.textItem)
-                .ifEmpty {
-                    listOf(ExtractedChapter("Capítulo 1", job.textItem.title))
-                }
-            val chapters = TextSyntaxReviewer.reviewChapters(
+            if (loadedChapters.isEmpty() || loadedChapters.none { it.content.isNotBlank() }) {
+                throw IllegalStateException("El documento no contiene texto legible para convertir a audio.")
+            }
+            val reviewedChapters = TextSyntaxReviewer.reviewChapters(
                 chapters = loadedChapters,
                 languageCode = job.languageTag.substringBefore("-")
-            ).reviewedChapters.ifEmpty { loadedChapters }
+            ).reviewedChapters
+            val chapters = reviewedChapters.ifEmpty { loadedChapters }
+            if (chapters.none { it.content.isNotBlank() }) {
+                throw IllegalStateException("La revisión no encontró texto legible para sintetizar.")
+            }
 
             if (job.engineMode == TtsEngineMode.LOCAL_DEVICE) {
                 withContext(Dispatchers.Main) {
@@ -711,17 +715,26 @@ class TtsConverterEngine(
                         outputDir = tempDir,
                         fileBaseName = "ch_${chIdx}_part_${segIdx}"
                     )
-                    if (res.success) {
-                        segmentFiles.add(res)
+                    val minimumAudioBytes = if (res.extension.equals("wav", ignoreCase = true)) 44L else 32L
+                    if (!res.success || !res.file.isFile || res.file.length() <= minimumAudioBytes) {
+                        val engineLabel = if (job.engineMode == TtsEngineMode.LOQUENDO_SERVER) "Loquendo" else "el motor TTS del dispositivo"
+                        throw IllegalStateException(
+                            "$engineLabel no generó audio válido en el capítulo ${chIdx + 1}, segmento ${segIdx + 1}. Revisa la voz instalada o la URL, el método y la respuesta del servidor."
+                        )
                     }
+                    segmentFiles.add(res)
                     processedSegments++
+                }
+
+                if (segmentFiles.isEmpty()) {
+                    throw IllegalStateException("El capítulo ${chIdx + 1} no produjo ningún segmento de audio. No se creará un archivo silencioso.")
                 }
 
                 updateJob(jobId) {
                     it.copy(statusText = "Normalizando y codificando Cap. ${chIdx + 1}…")
                 }
 
-                val dominantExt = segmentFiles.firstOrNull()?.extension ?: "wav"
+                val dominantExt = segmentFiles.first().extension
                 val chapterEntry = if (dominantExt == "wav") {
                     val encoded = OpusAudioEncoder.encodeWavChunksToOpusOrFallback(
                         wavChunks = segmentFiles.map { it.file },
