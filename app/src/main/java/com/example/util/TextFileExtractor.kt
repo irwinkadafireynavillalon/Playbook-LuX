@@ -555,11 +555,8 @@ object TextFileExtractor {
                 return extracted.chapters
             }
         }
-        return listOf(
-            ExtractedChapter(
-                title = "Capítulo 1: ${item.title}",
-                content = "Contenido local de ${item.title} listo para editar, traducir o convertir a audio en Play LuX."
-            )
+        throw IllegalStateException(
+            "No se pudo extraer texto legible de ${item.title}. Vuelve a importar el documento o pega el texto; Play LuX no generará un audiolibro con contenido de relleno."
         )
     }
 
